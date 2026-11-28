@@ -3,7 +3,7 @@
   "apiVersion": 1,
   "id": "nabu-voice-skin",
   "name": "Nabu",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "minAndroidSdk": 24,
   "minAppVersion": "2026.10.30",
   "entryClass": "nl.thuis.nabu.NabuPlugin",
@@ -159,6 +159,28 @@
       "default": "",
       "group": "Holidays",
       "description": "A date helper named \"Verjaardag <name>\". On that day (month and day; the year doesn't count) Nabu has a party hat and cake and cheers \"Hoera, <name>!\". Leave it empty if not needed."
+    },
+    {
+      "key": "countdownStart",
+      "type": "number",
+      "title": "Countdown start",
+      "min": 0,
+      "max": 8000,
+      "step": 100,
+      "default": 3000,
+      "group": "Self-destruct",
+      "description": "Milliseconds of alarm after the button press before the robot shows 10. Raise it if the robot's 10 comes before the spoken \"tien\", lower it if it comes after."
+    },
+    {
+      "key": "numberTime",
+      "type": "number",
+      "title": "Time per number",
+      "min": 500,
+      "max": 2500,
+      "step": 50,
+      "default": 1250,
+      "group": "Self-destruct",
+      "description": "Milliseconds each number stays on the face screen. Raise it if the robot counts faster than the voice, lower it if slower. The bang comes after the last number."
     }
   ],
   "commands": [
