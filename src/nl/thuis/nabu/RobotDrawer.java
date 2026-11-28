@@ -34,19 +34,15 @@ final class RobotDrawer {
     static final int MUTED = 0xFFE5484D;
 
     // The self-destruct joke, in seconds from the button press. Home Assistant speaks the countdown at the same
-    // time; the cloud voice takes a moment to start, hence the alarm before "10".
-    /** Alarm before the count. */
-    static final float SD_LEAD = 2.5f;
-    /** Counts down from this, one number a second. */
+    // time; the voice takes a moment to start, hence the alarm before "10". The start and the pace are settings.
+    /** Counts down from this. */
     static final int SD_COUNT = 10;
-    /** The bang. */
-    static final float SD_BOOM = SD_LEAD + SD_COUNT;
-    /** The robot is back, sooty and dizzy, as the smoke clears. */
-    static final float SD_BACK = SD_BOOM + 2.1f;
-    /** Clean again: happy eyes, a blush, a wave and "Grapje!". */
-    static final float SD_SHEEPISH = SD_BACK + 2.4f;
-    /** The end of the show. */
-    static final float SD_END = 24f;
+    /** After the bang: back from the smoke, sooty and dizzy; clean again with "Grapje!"; the end. */
+    static final float SD_BACK_AFTER = 2.1f, SD_SHEEPISH_AFTER = 4.5f, SD_END_AFTER = 11.5f;
+    /** Alarm before the count, and seconds per number. */
+    private float sdLead = 3, sdPer = 1.25f;
+    /** The bang, the robot back from the smoke, clean again, and the end, all from sdLead and sdPer. */
+    private float sdBoom, sdBack, sdSheepish, sdEnd;
     private static final int ALARM = 0xFFFF3B30;
     private static final int DEBRIS = 16;
     private static final int PUFFS = 8;
@@ -93,12 +89,28 @@ final class RobotDrawer {
         stroke.setStrokeJoin(Paint.Join.ROUND);
         setLight(lightColor);
         applyLight(lightColor);
+        setCountdown(sdLead, sdPer);
         redGlow = glowSprite(MUTED);
         pinkGlow = glowSprite(0xFFFF7AA8);
         warmGlow = glowSprite(0xFFFFC14D);
         whiteGlow = glowSprite(0xFFFFFFFF);
         text.setTextAlign(Paint.Align.CENTER);
         text.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+    }
+
+    /** When the countdown starts after the button press, and how long each number lasts, in seconds. */
+    void setCountdown(float lead, float perNumber) {
+        sdLead = lead;
+        sdPer = perNumber;
+        sdBoom = lead + SD_COUNT * perNumber;
+        sdBack = sdBoom + SD_BACK_AFTER;
+        sdSheepish = sdBoom + SD_SHEEPISH_AFTER;
+        sdEnd = sdBoom + SD_END_AFTER;
+    }
+
+    /** How long the whole show lasts, in seconds. */
+    static float showLength(float lead, float perNumber) {
+        return lead + SD_COUNT * perNumber + SD_END_AFTER;
     }
 
     void setArmsTogether(boolean together) {
@@ -151,7 +163,7 @@ final class RobotDrawer {
 
     /** As above; show is the time into the self-destruct joke in seconds, or -1 for none. */
     void draw(Canvas c, int w, int h, float level, String phase, boolean muted, float darkness, String holiday, long nowMs, float show) {
-        if (show >= 0 && show < SD_END) {
+        if (show >= 0 && show < sdEnd) {
             drawShow(c, w, h, level, darkness, !holiday.isEmpty(), nowMs, show);
             return;
         }
@@ -598,9 +610,9 @@ final class RobotDrawer {
         lastShow = t;
         float dh = decorated ? HOLIDAY_DH : DH, oy = decorated ? HOLIDAY_OY : OY;
         float left = (w - DW * s) / 2, top = (h - dh * s) / 2;
-        boolean alarm = t < SD_BOOM;
-        boolean gone = t >= SD_BOOM && t < SD_BACK;
-        boolean sooty = t >= SD_BACK && t < SD_SHEEPISH;
+        boolean alarm = t < sdBoom;
+        boolean gone = t >= sdBoom && t < sdBack;
+        boolean sooty = t >= sdBack && t < sdSheepish;
         // A nervous quick hover in the alarm, the usual slow one after
         float bob = alarm ? (float) Math.sin(now * 2 * Math.PI / 0.9f) * 3 : (float) Math.sin(now * 2 * Math.PI / 3.2f) * 6;
         showPose(t, now, dt, level);
@@ -609,7 +621,7 @@ final class RobotDrawer {
             float shakeX = 0, shakeY = 0, tilt = 0;
             if (alarm) {
                 // The shaking grows as the count runs down
-                float p = t < SD_LEAD ? 0.1f : Math.min(1, (t - SD_LEAD) / SD_COUNT);
+                float p = t < sdLead ? 0.1f : Math.min(1, (t - sdLead) / (SD_COUNT * sdPer));
                 float amp = 0.6f + 6 * p * p;
                 shakeX = (random.nextFloat() * 2 - 1) * amp;
                 shakeY = (random.nextFloat() * 2 - 1) * amp * 0.5f;
@@ -650,11 +662,11 @@ final class RobotDrawer {
         c.translate(left, top);
         c.scale(s, s);
         c.translate(-OX, -oy);
-        if (t >= SD_BOOM) blast(c, t - SD_BOOM);
+        if (t >= sdBoom) blast(c, t - sdBoom);
         bubble(c, t);
         c.restore();
         // The flash fills the whole view for a moment
-        float flash = (t - SD_BOOM) / 0.35f;
+        float flash = (t - sdBoom) / 0.35f;
         if (flash >= 0 && flash < 1) c.drawColor(withAlpha(Color.WHITE, 1 - flash));
     }
 
@@ -683,14 +695,14 @@ final class RobotDrawer {
         float fast = 1 - (float) Math.exp(-dt * 25);
         float k = 1 - (float) Math.exp(-dt * 8);
         float targetL, targetR, targetEye;
-        if (t < SD_BOOM) {
+        if (t < sdBoom) {
             // Flailing
             float lag = armsTogether ? 0 : 1.3f;
             targetL = 35 + 25 * (float) Math.sin(now * 14);
             targetR = 35 + 25 * (float) Math.sin(now * 14 + lag);
             targetEye = 18;
             k = fast;
-        } else if (t < SD_SHEEPISH) {
+        } else if (t < sdSheepish) {
             // Drooping after the bang
             targetL = targetR = -4;
             targetEye = 14;
@@ -712,12 +724,12 @@ final class RobotDrawer {
         float near = 0.75f - bob / 24;
         int color;
         float strength;
-        if (t < SD_BOOM) {
+        if (t < sdBoom) {
             float siren = 0.4f + 0.6f * Math.max(0, (float) Math.sin(now * 12));
             sprite(c, redGlow, 170, 370, 84, 20, 0.7f * siren);
             color = ALARM;
             strength = 0.5f + 0.5f * siren;
-        } else if (t < SD_SHEEPISH) {
+        } else if (t < sdSheepish) {
             boolean on = random.nextFloat() < 0.35f;
             if (on) sprite(c, glow, 170, 370, 84, 20, 0.35f);
             color = on ? light : lightDim;
@@ -735,11 +747,11 @@ final class RobotDrawer {
 
     /** Ear lights: a red siren in the alarm, a weak flicker when sooty. */
     private void showEars(Canvas c, float t, float now) {
-        if (t < SD_BOOM) {
+        if (t < sdBoom) {
             float siren = 0.35f + 0.65f * Math.max(0, (float) Math.sin(now * 12));
             sprite(c, redGlow, 72, 120, 40, 40, siren);
             sprite(c, redGlow, 268, 120, 40, 40, siren);
-        } else if (t < SD_SHEEPISH) {
+        } else if (t < sdSheepish) {
             float flicker = random.nextFloat() < 0.2f ? 0.7f : 0.15f;
             sprite(c, glow, 72, 120, 34, 34, flicker);
             sprite(c, glow, 268, 120, 34, 34, flicker);
@@ -751,13 +763,13 @@ final class RobotDrawer {
 
     /** Ear cores and the chest ring, which spins fast and red in the alarm. */
     private void showCores(Canvas c, float t, float now) {
-        boolean alarm = t < SD_BOOM;
+        boolean alarm = t < sdBoom;
         fill.setShader(null);
         fill.setColor(alarm ? 0xFFFFB3B5 : lightTint);
         c.drawCircle(70, 120, 5, fill);
         c.drawCircle(270, 120, 5, fill);
         stroke.setStrokeWidth(3);
-        stroke.setColor(alarm ? ALARM : t < SD_SHEEPISH ? lightDim : lightTint);
+        stroke.setColor(alarm ? ALARM : t < sdSheepish ? lightDim : lightTint);
         rect.set(160, 265, 180, 285);
         if (alarm) {
             sprite(c, redGlow, 170, 275, 24, 24, 0.8f);
@@ -769,7 +781,7 @@ final class RobotDrawer {
 
     private void showFace(Canvas c, float t, float now) {
         fill.setShader(null);
-        if (t < SD_LEAD) {
+        if (t < sdLead) {
             // Shocked: wide red eyes, a small round mouth
             for (float ex : new float[] {140, 200}) {
                 sprite(c, redGlow, ex, 116, eyeR + 12, eyeR + 12, 0.7f);
@@ -781,11 +793,12 @@ final class RobotDrawer {
             stroke.setStrokeWidth(3);
             stroke.setColor(ALARM);
             c.drawCircle(170, 149, 5, stroke);
-        } else if (t < SD_BOOM) {
+        } else if (t < sdBoom) {
             // The countdown fills the face screen; the last three make the screen flash
-            float into = t - SD_LEAD;
-            int n = Math.max(1, SD_COUNT - (int) into);
-            float frac = into - (int) into;
+            float into = t - sdLead;
+            float count = into / sdPer;
+            int n = Math.max(1, SD_COUNT - (int) count);
+            float frac = count - (int) count;
             float flash = n <= 3 ? 0.3f * (1 - frac) : 0.1f;
             fill.setColor(withAlpha(ALARM, flash));
             rect.set(100, 78, 240, 162);
@@ -803,7 +816,7 @@ final class RobotDrawer {
                 rect.set(240, y - 7, 250, y + 7);
                 c.drawOval(rect, fill);
             }
-        } else if (t < SD_SHEEPISH) {
+        } else if (t < sdSheepish) {
             soot(c, 0.65f);
             // Dizzy: spiral eyes that turn, a wobbly mouth, smoke rising from the head
             stroke.setStrokeWidth(3);
@@ -830,7 +843,7 @@ final class RobotDrawer {
             wisps(c, now);
         } else {
             // Clean again: the soot fades, happy eyes, a blush on the screen
-            float clean = Math.min(1, (t - SD_SHEEPISH) / 1.5f);
+            float clean = Math.min(1, (t - sdSheepish) / 1.5f);
             soot(c, 0.65f * (1 - clean));
             if (clean < 0.6f) wisps(c, now);
             for (float ex : new float[] {140, 200}) sprite(c, glow, ex, 116, 24, 24, 0.4f);
@@ -933,7 +946,7 @@ final class RobotDrawer {
 
     /** A speech bubble saying "Grapje!" near the end. */
     private void bubble(Canvas c, float t) {
-        float from = SD_SHEEPISH + 0.6f, to = SD_END - 0.6f;
+        float from = sdSheepish + 0.6f, to = sdEnd - 0.6f;
         if (t < from || t > to) return;
         float pop = Math.min(1, (t - from) / 0.2f);
         float fade = Math.min(1, (to - t) / 0.3f);

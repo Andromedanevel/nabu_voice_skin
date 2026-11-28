@@ -109,6 +109,9 @@ final class SkinController {
     volatile boolean armsTogether = true;
     /** The showing view. Touched on the main thread only. */
     private SkinView view;
+    /** The self-destruct settings: seconds before the count starts, and seconds per number. */
+    volatile float countdownStart = 3;
+    volatile float numberTime = 1.25f;
     /** When the self-destruct joke started, in uptime milliseconds, or 0 while it isn't running. */
     private volatile long showStart;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -168,6 +171,8 @@ final class SkinController {
         darkness = dark instanceof Number ? Math.max(0, Math.min(1, ((Number) dark).floatValue() / 100)) : 0;
         lightColor = Brand.light(settings.get("lightColor"));
         armsTogether = !"Each its own".equals(settings.get("arms"));
+        countdownStart = seconds(settings.get("countdownStart"), 3000, 0, 8000);
+        numberTime = seconds(settings.get("numberTime"), 1250, 500, 2500);
         robotName = settings.get("name") instanceof String ? ((String) settings.get("name")).trim() : Brand.NAME;
         hyperlegible = "Atkinson Hyperlegible".equals(settings.get("answerFont"));
         accentFont = settings.get("accentFont") instanceof String ? (String) settings.get("accentFont") : "Monospace";
@@ -208,6 +213,12 @@ final class SkinController {
             RobotDrawer.Shell.prepare(s, darkness);
             if (decorated) Decor.Cache.prepare(today, s);
         }
+    }
+
+    /** A setting in milliseconds as seconds, kept within its limits. */
+    private static float seconds(Object value, int fallback, int min, int max) {
+        int ms = value instanceof Number ? ((Number) value).intValue() : fallback;
+        return Math.max(min, Math.min(max, ms)) / 1000f;
     }
 
     private static String entity(Object value) {
@@ -340,14 +351,14 @@ final class SkinController {
     }
 
     /**
-     * The self-destruct joke: Nabu shows full screen for {@link RobotDrawer#SD_END} seconds, whatever the voice
+     * The self-destruct joke: Nabu shows full screen for the length of the show, whatever the voice
      * overlay is doing, then the skin goes back to following it. Pressing it again starts the show over.
      */
     synchronized void selfDestruct() {
         if (host == null) return;
         showStart = SystemClock.uptimeMillis();
         main.removeCallbacks(showEnd);
-        main.postDelayed(showEnd, Math.round(RobotDrawer.SD_END * 1000) + 100);
+        main.postDelayed(showEnd, Math.round(RobotDrawer.showLength(countdownStart, numberTime) * 1000) + 100);
         update();
     }
 
@@ -728,6 +739,7 @@ final class SkinController {
                 if (drawer == null) drawer = new RobotDrawer(lightColor);
                 drawer.setLight(lightColor);
                 drawer.setArmsTogether(armsTogether);
+                drawer.setCountdown(countdownStart, numberTime);
                 String phase = phase();
                 // With Reactive activity bar off nothing follows the voice. KS sends 0 then too.
                 float show = showSeconds();
