@@ -50,6 +50,18 @@ Nabu follows **Overlay mode** in Kiosk Satellite's **Voice Satellite > Appearanc
 - **Full screen:** Nabu with the conversation beside it on a landscape screen, or below it on a portrait one: its name, what you said, the answer, and a line for each thing it did.
 - **Docked:** a small bubble near the bottom with a little Nabu beside what you said and the answer, up to three lines.
 
+## Self-destruct joke
+
+The action **Zelfvernietiging (grapje)** plays a 24-second show on the full screen, whatever the voice overlay is doing:
+
+1. **Alarm** (2.5 s): wide red eyes, red siren ear lights, flailing arms.
+2. **Countdown** (10 s): big red numbers 10 to 1 on the face screen, one a second, with more and more shaking, a drop of sweat from 6, and a flashing screen for the last three.
+3. **Bang**: a white flash, a fireball, flying bits and a cloud of smoke.
+4. **Back** from the smoke: sooty, dizzy spiral eyes, drooping arms, smoke rising from the head.
+5. **Grapje!**: the soot fades, happy eyes, a blush, a wave and a speech bubble.
+
+Turn on **Expose to Home Assistant** for the action to get a button entity, so a Home Assistant script can press it while a voice satellite speaks the countdown. The cloud voice takes a moment to start, which is why the alarm comes before "10". While the show runs, taps on the screen do nothing. Press it again to start over.
+
 ## Settings
 
 | Setting | What it does |

@@ -22,7 +22,11 @@ public final class NabuPlugin implements KioskPlugin {
     }
 
     @Override
-    public void execute(String command, Map<String, Object> arguments) {
+    public synchronized void execute(String command, Map<String, Object> arguments) {
+        if ("selfdestruct".equals(command)) {
+            skin.selfDestruct();
+            return;
+        }
         throw new IllegalArgumentException("Unknown command: " + command);
     }
 

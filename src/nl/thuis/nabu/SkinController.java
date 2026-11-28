@@ -10,6 +10,8 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
@@ -107,6 +109,10 @@ final class SkinController {
     volatile boolean armsTogether = true;
     /** The showing view. Touched on the main thread only. */
     private SkinView view;
+    /** When the self-destruct joke started, in uptime milliseconds, or 0 while it isn't running. */
+    private volatile long showStart;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable showEnd = this::endShow;
 
     synchronized void start(PluginHost host) {
         this.host = host;
@@ -333,6 +339,30 @@ final class SkinController {
         update();
     }
 
+    /**
+     * The self-destruct joke: Nabu shows full screen for {@link RobotDrawer#SD_END} seconds, whatever the voice
+     * overlay is doing, then the skin goes back to following it. Pressing it again starts the show over.
+     */
+    synchronized void selfDestruct() {
+        if (host == null) return;
+        showStart = SystemClock.uptimeMillis();
+        main.removeCallbacks(showEnd);
+        main.postDelayed(showEnd, Math.round(RobotDrawer.SD_END * 1000) + 100);
+        update();
+    }
+
+    private synchronized void endShow() {
+        if (showStart == 0) return;
+        showStart = 0;
+        if (host != null) update();
+    }
+
+    /** Seconds into the self-destruct joke, or -1 while it isn't running. */
+    float showSeconds() {
+        long start = showStart;
+        return start == 0 ? -1 : (SystemClock.uptimeMillis() - start) / 1000f;
+    }
+
     /** Which part of the turn the face is in: listening, thinking, answering or resting. */
     String phase() {
         String now = state;
@@ -396,14 +426,16 @@ final class SkinController {
     private void update() {
         // A new day may have started since the last turn
         if (drawn == null) refreshHoliday();
-        String want = selected && ("full".equals(overlay) || "docked".equals(overlay)) ? overlay : null;
+        // The self-destruct joke takes the full screen, and swallows taps so nothing on the hidden dashboard is hit
+        String want = showStart != 0 ? "show" : selected && ("full".equals(overlay) || "docked".equals(overlay)) ? overlay : null;
         if (want == null ? drawn == null : want.equals(drawn)) return;
         drawn = want;
         if (want == null) {
             host.hideOverlay(KEY);
             level = 0;
-        } else if ("full".equals(want)) {
-            host.showOverlay(KEY, animated(OverlaySpec.fullScreen().onTop(true).touchable(false).closeOnBack(false), OverlaySpec.FADE, 300), new Skin(false));
+        } else if ("full".equals(want) || "show".equals(want)) {
+            boolean show = "show".equals(want);
+            host.showOverlay(KEY, animated(OverlaySpec.fullScreen().onTop(true).touchable(show).closeOnBack(false), OverlaySpec.FADE, 300), new Skin(false));
         } else {
             // A bubble at the bottom. Touches reach the dashboard around and under it.
             host.showOverlay(KEY, animated(OverlaySpec.at(OverlaySpec.BOTTOM).inset(DOCK_INSET).onTop(true).touchable(false).closeOnBack(false), OverlaySpec.SLIDE, 250), new Skin(true));
@@ -421,6 +453,8 @@ final class SkinController {
 
     synchronized void stop() {
         host = null;
+        main.removeCallbacks(showEnd);
+        showStart = 0;
         generation++;
         selected = false;
         skinHeard = false;
@@ -696,11 +730,12 @@ final class SkinController {
                 drawer.setArmsTogether(armsTogether);
                 String phase = phase();
                 // With Reactive activity bar off nothing follows the voice. KS sends 0 then too.
-                drawer.draw(canvas, getWidth(), getHeight(), reactive ? level : 0, phase, muted, darkness, holiday, SystemClock.uptimeMillis());
+                float show = showSeconds();
+                drawer.draw(canvas, getWidth(), getHeight(), reactive ? level : 0, phase, muted, darkness, holiday, SystemClock.uptimeMillis(), show);
                 if (!attached) return;
                 int delay = fixedDelay >= 0 ? fixedDelay : autoDelay;
-                // Auto only judges the device on the frames it asked to come fast
-                if ("resting".equals(phase)) delay = Math.max(delay, 33);
+                // Auto only judges the device on the frames it asked to come fast; the show runs at full speed
+                if ("resting".equals(phase) && show < 0) delay = Math.max(delay, 33);
                 else if (fixedDelay < 0) watch(delay);
                 if (delay > 0) postInvalidateDelayed(delay);
                 else postInvalidateOnAnimation();

@@ -11,6 +11,7 @@ import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
+import android.graphics.Typeface;
 import java.util.Random;
 
 /**
@@ -31,6 +32,32 @@ final class RobotDrawer {
     /** The mouth opens by 1.5 times the voice level: real speech rarely reaches full level. */
     private static final float GAIN = 1.5f;
     static final int MUTED = 0xFFE5484D;
+
+    // The self-destruct joke, in seconds from the button press. Home Assistant speaks the countdown at the same
+    // time; the cloud voice takes a moment to start, hence the alarm before "10".
+    /** Alarm before the count. */
+    static final float SD_LEAD = 2.5f;
+    /** Counts down from this, one number a second. */
+    static final int SD_COUNT = 10;
+    /** The bang. */
+    static final float SD_BOOM = SD_LEAD + SD_COUNT;
+    /** The robot is back, sooty and dizzy, as the smoke clears. */
+    static final float SD_BACK = SD_BOOM + 2.1f;
+    /** Clean again: happy eyes, a blush, a wave and "Grapje!". */
+    static final float SD_SHEEPISH = SD_BACK + 2.4f;
+    /** The end of the show. */
+    static final float SD_END = 24f;
+    private static final int ALARM = 0xFFFF3B30;
+    private static final int DEBRIS = 16;
+    private static final int PUFFS = 8;
+    /** Per piece of debris: speed x, speed y, spin, size, kind (0 shell, 1 joint, 2 light). */
+    private final float[] debris = new float[DEBRIS * 5];
+    /** Per smoke puff: offset x, offset y, size. */
+    private final float[] puffs = new float[PUFFS * 3];
+    /** Where the show was at the last frame, or -1: going back means it started again. */
+    private float lastShow = -1;
+    private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private Bitmap whiteGlow;
 
     private final Random random = new Random();
     private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
@@ -69,6 +96,9 @@ final class RobotDrawer {
         redGlow = glowSprite(MUTED);
         pinkGlow = glowSprite(0xFFFF7AA8);
         warmGlow = glowSprite(0xFFFFC14D);
+        whiteGlow = glowSprite(0xFFFFFFFF);
+        text.setTextAlign(Paint.Align.CENTER);
+        text.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
     }
 
     void setArmsTogether(boolean together) {
@@ -116,6 +146,16 @@ final class RobotDrawer {
      * 0 to 1.
      */
     void draw(Canvas c, int w, int h, float level, String phase, boolean muted, float darkness, String holiday, long nowMs) {
+        draw(c, w, h, level, phase, muted, darkness, holiday, nowMs, -1);
+    }
+
+    /** As above; show is the time into the self-destruct joke in seconds, or -1 for none. */
+    void draw(Canvas c, int w, int h, float level, String phase, boolean muted, float darkness, String holiday, long nowMs, float show) {
+        if (show >= 0 && show < SD_END) {
+            drawShow(c, w, h, level, darkness, !holiday.isEmpty(), nowMs, show);
+            return;
+        }
+        lastShow = -1;
         boolean decorated = !holiday.isEmpty();
         float s = scaleFor(w, h, decorated);
         if (s <= 0) return;
@@ -537,6 +577,382 @@ final class RobotDrawer {
             }
             c.drawPath(path, stroke);
         }
+    }
+
+    // The self-destruct joke
+
+    /**
+     * One frame of the show at t seconds: alarm, countdown on the face screen while it shakes, a bang with flying
+     * bits and smoke, then a sooty, dizzy robot that cleans up, blushes and waves. The robot keeps its size and
+     * place, so the show sits where the voice skin does.
+     */
+    private void drawShow(Canvas c, int w, int h, float level, float darkness, boolean decorated, long nowMs, float t) {
+        float s = scaleFor(w, h, decorated);
+        if (s <= 0) return;
+        Shell.Parts parts = Shell.get(s, darkness);
+        applyLight(chosenLight);
+        float now = nowMs / 1000f;
+        float dt = last < 0 ? 0 : Math.min(0.1f, now - last);
+        last = now;
+        if (lastShow < 0 || t < lastShow) seedShow();
+        lastShow = t;
+        float dh = decorated ? HOLIDAY_DH : DH, oy = decorated ? HOLIDAY_OY : OY;
+        float left = (w - DW * s) / 2, top = (h - dh * s) / 2;
+        boolean alarm = t < SD_BOOM;
+        boolean gone = t >= SD_BOOM && t < SD_BACK;
+        boolean sooty = t >= SD_BACK && t < SD_SHEEPISH;
+        // A nervous quick hover in the alarm, the usual slow one after
+        float bob = alarm ? (float) Math.sin(now * 2 * Math.PI / 0.9f) * 3 : (float) Math.sin(now * 2 * Math.PI / 3.2f) * 6;
+        showPose(t, now, dt, level);
+
+        if (!gone) {
+            float shakeX = 0, shakeY = 0, tilt = 0;
+            if (alarm) {
+                // The shaking grows as the count runs down
+                float p = t < SD_LEAD ? 0.1f : Math.min(1, (t - SD_LEAD) / SD_COUNT);
+                float amp = 0.6f + 6 * p * p;
+                shakeX = (random.nextFloat() * 2 - 1) * amp;
+                shakeY = (random.nextFloat() * 2 - 1) * amp * 0.5f;
+                tilt = (random.nextFloat() * 2 - 1) * amp * 0.5f;
+            } else if (sooty) {
+                // Woozy
+                tilt = 4 * (float) Math.sin(now * 2.2f);
+            }
+            c.save();
+            c.translate(left, top);
+            c.scale(s, s);
+            c.translate(-OX, -oy);
+            showRing(c, t, now, bob);
+            c.restore();
+
+            c.save();
+            c.translate(shakeX * s, shakeY * s);
+            c.rotate(tilt, left + (170 - OX) * s, top + (200 - oy + bob) * s);
+            c.save();
+            c.translate(left, top + bob * s);
+            c.scale(s, s);
+            c.translate(-OX, -oy);
+            showEars(c, t, now);
+            arms(c, parts);
+            c.restore();
+            c.drawBitmap(parts.body, left, top + (OY - oy + bob) * s, bitmapPaint);
+            c.save();
+            c.translate(left, top + bob * s);
+            c.scale(s, s);
+            c.translate(-OX, -oy);
+            showCores(c, t, now);
+            showFace(c, t, now);
+            c.restore();
+            c.restore();
+        }
+
+        c.save();
+        c.translate(left, top);
+        c.scale(s, s);
+        c.translate(-OX, -oy);
+        if (t >= SD_BOOM) blast(c, t - SD_BOOM);
+        bubble(c, t);
+        c.restore();
+        // The flash fills the whole view for a moment
+        float flash = (t - SD_BOOM) / 0.35f;
+        if (flash >= 0 && flash < 1) c.drawColor(withAlpha(Color.WHITE, 1 - flash));
+    }
+
+    /** New directions for the bits and puffs, each time the show starts. */
+    private void seedShow() {
+        for (int i = 0; i < DEBRIS; i++) {
+            double a = (i + random.nextFloat() * 0.8f) * 2 * Math.PI / DEBRIS;
+            float speed = 160 + random.nextFloat() * 220;
+            debris[i * 5] = (float) Math.cos(a) * speed;
+            debris[i * 5 + 1] = (float) Math.sin(a) * speed - 120;
+            debris[i * 5 + 2] = (random.nextFloat() * 2 - 1) * 720;
+            debris[i * 5 + 3] = 6 + random.nextFloat() * 9;
+            debris[i * 5 + 4] = i % 3;
+        }
+        for (int i = 0; i < PUFFS; i++) {
+            double a = i * 2 * Math.PI / PUFFS + random.nextFloat() * 0.5f;
+            float d = 30 + random.nextFloat() * 40;
+            puffs[i * 3] = (float) Math.cos(a) * d;
+            puffs[i * 3 + 1] = (float) Math.sin(a) * d * 0.7f;
+            puffs[i * 3 + 2] = 0.8f + random.nextFloat() * 0.5f;
+        }
+    }
+
+    /** Arms, eye size and lights for each part of the show. */
+    private void showPose(float t, float now, float dt, float level) {
+        float fast = 1 - (float) Math.exp(-dt * 25);
+        float k = 1 - (float) Math.exp(-dt * 8);
+        float targetL, targetR, targetEye;
+        if (t < SD_BOOM) {
+            // Flailing
+            float lag = armsTogether ? 0 : 1.3f;
+            targetL = 35 + 25 * (float) Math.sin(now * 14);
+            targetR = 35 + 25 * (float) Math.sin(now * 14 + lag);
+            targetEye = 18;
+            k = fast;
+        } else if (t < SD_SHEEPISH) {
+            // Drooping after the bang
+            targetL = targetR = -4;
+            targetEye = 14;
+        } else {
+            // One arm waves
+            targetL = 4 + 2 * (float) Math.sin(now * 1.6f);
+            targetR = 85 + 20 * (float) Math.sin(now * 9);
+            targetEye = 14;
+            k = fast;
+        }
+        armL += (targetL - armL) * k;
+        armR += (targetR - armR) * k;
+        eyeR += (targetEye - eyeR) * k;
+        mouth += (Math.min(1, level * GAIN) - mouth) * fast;
+    }
+
+    /** The hover ring: flashing red in the alarm, flickering when sooty, its own colour after. */
+    private void showRing(Canvas c, float t, float now, float bob) {
+        float near = 0.75f - bob / 24;
+        int color;
+        float strength;
+        if (t < SD_BOOM) {
+            float siren = 0.4f + 0.6f * Math.max(0, (float) Math.sin(now * 12));
+            sprite(c, redGlow, 170, 370, 84, 20, 0.7f * siren);
+            color = ALARM;
+            strength = 0.5f + 0.5f * siren;
+        } else if (t < SD_SHEEPISH) {
+            boolean on = random.nextFloat() < 0.35f;
+            if (on) sprite(c, glow, 170, 370, 84, 20, 0.35f);
+            color = on ? light : lightDim;
+            strength = on ? 0.8f : 0.4f;
+        } else {
+            sprite(c, glow, 170, 370, 84, 20, 0.55f * near);
+            color = light;
+            strength = 0.85f;
+        }
+        stroke.setStrokeWidth(3);
+        stroke.setColor(withAlpha(color, strength));
+        rect.set(124, 360, 216, 376);
+        c.drawOval(rect, stroke);
+    }
+
+    /** Ear lights: a red siren in the alarm, a weak flicker when sooty. */
+    private void showEars(Canvas c, float t, float now) {
+        if (t < SD_BOOM) {
+            float siren = 0.35f + 0.65f * Math.max(0, (float) Math.sin(now * 12));
+            sprite(c, redGlow, 72, 120, 40, 40, siren);
+            sprite(c, redGlow, 268, 120, 40, 40, siren);
+        } else if (t < SD_SHEEPISH) {
+            float flicker = random.nextFloat() < 0.2f ? 0.7f : 0.15f;
+            sprite(c, glow, 72, 120, 34, 34, flicker);
+            sprite(c, glow, 268, 120, 34, 34, flicker);
+        } else {
+            sprite(c, glow, 72, 120, 34, 34, 0.55f);
+            sprite(c, glow, 268, 120, 34, 34, 0.55f);
+        }
+    }
+
+    /** Ear cores and the chest ring, which spins fast and red in the alarm. */
+    private void showCores(Canvas c, float t, float now) {
+        boolean alarm = t < SD_BOOM;
+        fill.setShader(null);
+        fill.setColor(alarm ? 0xFFFFB3B5 : lightTint);
+        c.drawCircle(70, 120, 5, fill);
+        c.drawCircle(270, 120, 5, fill);
+        stroke.setStrokeWidth(3);
+        stroke.setColor(alarm ? ALARM : t < SD_SHEEPISH ? lightDim : lightTint);
+        rect.set(160, 265, 180, 285);
+        if (alarm) {
+            sprite(c, redGlow, 170, 275, 24, 24, 0.8f);
+            c.drawArc(rect, (now * 900) % 360, 260, false, stroke);
+        } else {
+            c.drawOval(rect, stroke);
+        }
+    }
+
+    private void showFace(Canvas c, float t, float now) {
+        fill.setShader(null);
+        if (t < SD_LEAD) {
+            // Shocked: wide red eyes, a small round mouth
+            for (float ex : new float[] {140, 200}) {
+                sprite(c, redGlow, ex, 116, eyeR + 12, eyeR + 12, 0.7f);
+                fill.setColor(ALARM);
+                c.drawCircle(ex, 116, eyeR, fill);
+                fill.setColor(0xFFFFE5E5);
+                c.drawCircle(ex + eyeR * 0.35f, 116 - eyeR * 0.35f, eyeR * 0.28f, fill);
+            }
+            stroke.setStrokeWidth(3);
+            stroke.setColor(ALARM);
+            c.drawCircle(170, 149, 5, stroke);
+        } else if (t < SD_BOOM) {
+            // The countdown fills the face screen; the last three make the screen flash
+            float into = t - SD_LEAD;
+            int n = Math.max(1, SD_COUNT - (int) into);
+            float frac = into - (int) into;
+            float flash = n <= 3 ? 0.3f * (1 - frac) : 0.1f;
+            fill.setColor(withAlpha(ALARM, flash));
+            rect.set(100, 78, 240, 162);
+            c.drawRoundRect(rect, 36, 36, fill);
+            sprite(c, redGlow, 170, 120, 62, 40, 0.6f);
+            float pop = 1 + 0.3f * Math.max(0, 1 - frac / 0.15f);
+            text.setTextSize(62 * pop);
+            text.setColor(ALARM);
+            c.drawText(Integer.toString(n), 170, 120 + 62 * pop * 0.36f, text);
+            if (n <= 6) {
+                // A drop of sweat slides down the side of the head
+                float drop = (into * 0.8f) % 1;
+                fill.setColor(withAlpha(0xFF9FD8FF, 1 - drop * 0.6f));
+                float y = 70 + drop * 50;
+                rect.set(240, y - 7, 250, y + 7);
+                c.drawOval(rect, fill);
+            }
+        } else if (t < SD_SHEEPISH) {
+            soot(c, 0.65f);
+            // Dizzy: spiral eyes that turn, a wobbly mouth, smoke rising from the head
+            stroke.setStrokeWidth(3);
+            stroke.setColor(light);
+            for (float ex : new float[] {140, 200}) {
+                c.save();
+                c.rotate((now * 300) % 360, ex, 116);
+                path.reset();
+                for (int i = 0; i <= 40; i++) {
+                    float a = i / 40f * 3.5f * (float) Math.PI;
+                    float r = 1 + 13 * i / 40f;
+                    float x = ex + r * (float) Math.cos(a), y = 116 + r * (float) Math.sin(a);
+                    if (i == 0) path.moveTo(x, y);
+                    else path.lineTo(x, y);
+                }
+                c.drawPath(path, stroke);
+                c.restore();
+            }
+            path.reset();
+            path.moveTo(156, 148);
+            path.quadTo(163, 142, 170, 148);
+            path.quadTo(177, 154, 184, 148);
+            c.drawPath(path, stroke);
+            wisps(c, now);
+        } else {
+            // Clean again: the soot fades, happy eyes, a blush on the screen
+            float clean = Math.min(1, (t - SD_SHEEPISH) / 1.5f);
+            soot(c, 0.65f * (1 - clean));
+            if (clean < 0.6f) wisps(c, now);
+            for (float ex : new float[] {140, 200}) sprite(c, glow, ex, 116, 24, 24, 0.4f);
+            stroke.setStrokeWidth(7);
+            stroke.setColor(lightTint);
+            for (float ex : new float[] {140, 200}) {
+                path.reset();
+                path.moveTo(ex - 14, 120);
+                path.quadTo(ex, 102, ex + 14, 120);
+                c.drawPath(path, stroke);
+            }
+            sprite(c, pinkGlow, 118, 140, 14, 8, 0.9f);
+            sprite(c, pinkGlow, 222, 140, 14, 8, 0.9f);
+            if (mouth > 0.08f) {
+                // Talking: "Grapje!"
+                sprite(c, glow, 170, 146, 18, 12, 0.3f + 0.5f * mouth);
+                fill.setColor(lightTint);
+                rect.set(170 - (8 + 3 * mouth), 146 - (2.5f + 6 * mouth), 170 + (8 + 3 * mouth), 146 + (2.5f + 6 * mouth));
+                c.drawOval(rect, fill);
+            } else {
+                stroke.setStrokeWidth(3);
+                stroke.setColor(light);
+                path.reset();
+                path.moveTo(160, 144);
+                path.quadTo(170, 154, 180, 144);
+                c.drawPath(path, stroke);
+            }
+        }
+    }
+
+    /** Black smudges on the shell, kept off the face screen. */
+    private void soot(Canvas c, float alpha) {
+        if (alpha <= 0.01f) return;
+        fill.setShader(null);
+        fill.setColor(withAlpha(0xFF1A1D22, alpha));
+        float[] spots = {128, 60, 20, 12, 208, 54, 16, 10, 86, 150, 10, 14, 252, 152, 9, 13, 146, 292, 14, 10, 200, 246, 12, 9, 176, 316, 10, 7};
+        for (int i = 0; i < spots.length; i += 4) {
+            rect.set(spots[i] - spots[i + 2], spots[i + 1] - spots[i + 3], spots[i] + spots[i + 2], spots[i + 1] + spots[i + 3]);
+            c.drawOval(rect, fill);
+        }
+    }
+
+    /** Three grey puffs rising from the top of the head, again and again. */
+    private void wisps(Canvas c, float now) {
+        fill.setShader(null);
+        for (int i = 0; i < 3; i++) {
+            float p = (now / 1.4f + i / 3f) % 1;
+            fill.setColor(withAlpha(0xFF8A9099, 0.55f * (1 - p)));
+            float x = 160 + i * 10 + 8 * (float) Math.sin(now * 3 + i);
+            c.drawCircle(x, 40 - p * 46, 5 + p * 9, fill);
+        }
+    }
+
+    /** The bang at tau seconds: a shock ring, a fireball, flying bits and a cloud of smoke. */
+    private void blast(Canvas c, float tau) {
+        float cx = 170, cy = 200;
+        if (tau < 0.6f) {
+            float q = tau / 0.6f;
+            float e = 1 - (1 - q) * (1 - q);
+            stroke.setStrokeWidth(1 + 6 * (1 - q));
+            stroke.setColor(withAlpha(0xFFFFE7A0, 1 - q));
+            c.drawCircle(cx, cy, 30 + 260 * e, stroke);
+        }
+        if (tau < 1.4f) {
+            float q = Math.min(1, tau / 0.5f);
+            float r = 40 + 150 * (1 - (1 - q) * (1 - q));
+            float alpha = tau < 0.6f ? 1 : 1 - (tau - 0.6f) / 0.8f;
+            sprite(c, redGlow, cx, cy, r * 1.35f, r * 1.35f, alpha);
+            sprite(c, warmGlow, cx, cy, r, r, alpha);
+            sprite(c, whiteGlow, cx, cy, r * 0.45f, r * 0.45f, alpha);
+        }
+        if (tau < 1.8f) {
+            float alpha = tau < 1.2f ? 1 : 1 - (tau - 1.2f) / 0.6f;
+            fill.setShader(null);
+            for (int i = 0; i < DEBRIS; i++) {
+                float x = cx + debris[i * 5] * tau, y = cy + debris[i * 5 + 1] * tau + 260 * tau * tau;
+                float size = debris[i * 5 + 3];
+                int kind = (int) debris[i * 5 + 4];
+                fill.setColor(withAlpha(kind == 0 ? 0xFFECF0F4 : kind == 1 ? 0xFF2A313B : light, alpha));
+                c.save();
+                c.rotate(debris[i * 5 + 2] * tau, x, y);
+                rect.set(x - size, y - size * 0.6f, x + size, y + size * 0.6f);
+                c.drawRoundRect(rect, 2, 2, fill);
+                c.restore();
+            }
+        }
+        if (tau > 0.4f && tau < 4.2f) {
+            // Smoke: thick at first, so the robot can come back out of it as it thins
+            float u = (tau - 0.4f) / 3.8f;
+            float alpha = 0.85f * (u < 0.12f ? u / 0.12f : 1 - (u - 0.12f) / 0.88f);
+            fill.setShader(null);
+            for (int i = 0; i < PUFFS; i++) {
+                float spread = 0.6f + 0.8f * u;
+                float x = cx + puffs[i * 3] * spread, y = cy + puffs[i * 3 + 1] * spread - 30 * u;
+                fill.setColor(withAlpha(i % 2 == 0 ? 0xFF8A9099 : 0xFF5A616B, alpha));
+                c.drawCircle(x, y, (26 + 50 * u) * puffs[i * 3 + 2], fill);
+            }
+        }
+    }
+
+    /** A speech bubble saying "Grapje!" near the end. */
+    private void bubble(Canvas c, float t) {
+        float from = SD_SHEEPISH + 0.6f, to = SD_END - 0.6f;
+        if (t < from || t > to) return;
+        float pop = Math.min(1, (t - from) / 0.2f);
+        float fade = Math.min(1, (to - t) / 0.3f);
+        c.save();
+        c.scale(0.6f + 0.4f * pop, 0.6f + 0.4f * pop, 238, 78);
+        fill.setShader(null);
+        fill.setColor(withAlpha(Color.WHITE, fade));
+        path.reset();
+        path.moveTo(246, 60);
+        path.lineTo(260, 60);
+        path.lineTo(238, 78);
+        path.close();
+        c.drawPath(path, fill);
+        rect.set(232, 28, 316, 64);
+        c.drawRoundRect(rect, 14, 14, fill);
+        text.setTextSize(17);
+        text.setColor(withAlpha(0xFF1C2633, fade));
+        c.drawText("Grapje!", 274, 52, text);
+        c.restore();
     }
 
     /** The glow sprite, centred at x, y with half sizes rx and ry, at a strength of 0 to 1. */
